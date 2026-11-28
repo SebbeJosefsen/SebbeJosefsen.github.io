@@ -1,1 +1,0 @@
-# SebbeJosefsen.github.io
