@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Koch Morse Haptik v2</title>
+    <style>
+        body { font-family: sans-serif; background: #121212; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 15px; text-align: center; }
+        h1 { font-size: 1.4rem; margin: 0 0 5px; color: #bb86fc; }
+        .mode-switch { display: flex; background: #1e1e1e; border-radius: 10px; padding: 4px; margin: 15px 0; width: 100%; max-width: 340px; }
+        .mode-btn { flex: 1; background: transparent; color: #aaa; padding: 10px; border-radius: 8px; font-size: 0.9rem; border: none; font-weight: bold; }
+        .mode-btn.active { background: #bb86fc; color: #000; }
+        .stats { background: #1e1e1e; padding: 12px; border-radius: 12px; margin-bottom: 15px; width: 100%; max-width: 340px; }
+        .level-controls { display: flex; justify-content: center; align-items: center; gap: 12px; margin-bottom: 6px; }
+        .small-btn { background: #333; color: #fff; padding: 5px 12px; border-radius: 6px; border: none; font-weight: bold; }
+        .active-letters { font-weight: bold; color: #03dac6; letter-spacing: 3px; font-size: 1.1rem; word-wrap: break-word; }
+        .controls { display: flex; gap: 10px; margin-bottom: 15px; }
+        button { background: #bb86fc; color: #000; border: none; padding: 12px 18px; font-size: 0.95rem; font-weight: bold; border-radius: 8px; cursor: pointer; }
+        button.secondary { background: #333; color: #fff; }
+        .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; width: 100%; max-width: 340px; }
+        .letter-btn { background: #2c2c2c; color: #fff; padding: 15px 0; font-size: 1.2rem; }
+        .word-box { display: none; background: #1e1e1e; border: 2px dashed #333; border-radius: 12px; padding: 25px 15px; width: 100%; max-width: 340px; }
+        .word-display { font-size: 2rem; font-weight: bold; letter-spacing: 6px; color: #03dac6; margin: 10px 0; }
+        .feedback { height: 26px; margin-top: 12px; font-weight: bold; }
+        .footer { margin-top: 20px; font-size: 0.85rem; color: #888; }
+    </style>
+</head>
+<body>
+    <h1>Koch Haptik-tränare</h1>
+    <div class="mode-switch">
+        <button class="mode-btn active" id="btnModeLetter" onclick="setMode('letter')">Bokstäver</button>
+        <button class="mode-btn" id="btnModeWord" onclick="setMode('word')">Ordläge (Blunda)</button>
+    </div>
+    <div class="stats">
+        <div class="level-controls">
+            <button class="small-btn" onclick="changeLevel(-1)">-</button>
+            <span>Nivå: <strong id="level">1</strong> | Rätt: <strong id="accuracy">0</strong>%</span>
+            <button class="small-btn" onclick="changeLevel(1)">+</button>
+        </div>
+        <div class="active-letters" id="activeLetters">K M</div>
+    </div>
+    <div class="controls">
+        <button onclick="playCurrent()">▶ Spela</button>
+        <button class="secondary" onclick="nextItem()">Nästa</button>
+    </div>
+    <div class="grid" id="buttonGrid"></div>
+    <div class="word-box" id="wordBox">
+        <div id="wordStatus" style="color:#888; font-size:0.85rem;">Blunda och känn ordet...</div>
+        <div class="word-display" id="wordDisplay">? ? ?</div>
+        <button class="secondary" onclick="revealWord()">Visa facit nu</button>
+    </div>
+    <div class="feedback" id="feedback"></div>
+    <div class="footer">
+        <label><input type="checkbox" id="soundToggle"> Ljud</label> | 
+        <a href="#" onclick="resetProgress(); return false;" style="color:#cf6679; text-decoration:none;">Nollställ</a>
+    </div>
+
+<script>
+    const kochOrder = ['K','M','R','S','U','A','P','T','L','O','W','I','N','J','E','F','0','Y','V','G','5','Q','9','Z','H','3','8','B','4','2','7','C','1','D','6','X'];
+    const morseCode = {'A':'.-','B':'-...','C':'-.-.','D':'-..','E':'.','F':'..-.','G':'--.','H':'....','I':'..','J':'.---','K':'-.-','L':'.-..','M':'--','N':'-.','O':'---','P':'.--.','Q':'--.-','R':'.-.','S':'...','T':'-','U':'..-','V':'...-','W':'.--','X':'-..-','Y':'-.--','Z':'--..','0':'-----','1':'.----','2':'..---','3':'...--','4':'....-','5':'.....','6':'-....','7':'--...','8':'---..','9':'----.'};
+    const wordBank = ['KURS','ARM','MUR','KRAM','RAM','SUR','RUS','MASK','SAKS','KUSA','SPUR','START','STOP','PART','SMART','SPORT','STOR','SOL','ORD','ROST','POST','LAST','SALT','LARM','MAT','TAL','KALL','MALL','WIN','NOW','RUN','SUN','MAN','MAP','TOP','POT','LOT','NOT','TIME','LINE','MINE','NINE','FINE','LIFE','FIRE','WIRE','MILE','TILE','WORD','WORK','WORLD','WATER','LIGHT','NIGHT','RIGHT'];
+
+    function getSavedLevel() {
+        try { return parseInt(localStorage.getItem('kochUnlocked')) || 2; } catch(e) { return 2; }
+    }
+    function saveProgress() {
+        try { localStorage.setItem('kochUnlocked', unlockedCount); } catch(e) {}
+    }
+
+    let unlockedCount = getSavedLevel();
+    let currentMode = 'letter', currentTarget = '', history = [], revealTimeout = null, soundTimeouts = [];
+    const DOT = 70, DASH = 210, GAP = 70, LETTER_GAP = 220;
+    let audioCtx = null;
+
+    function beep(duration) {
+        if (!document.getElementById('soundToggle').checked) return;
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        osc.type = 'sine'; osc.frequency.setValueAtTime(600, audioCtx.currentTime);
+        osc.connect(audioCtx.destination); osc.start();
+        setTimeout(() => osc.stop(), duration);
+    }
+
+    function resetProgress() { unlockedCount = 2; history = []; saveProgress(); updateUI(); }
+    function changeLevel(d) { unlockedCount = Math.max(2, Math.min(kochOrder.length, unlockedCount + d)); history = []; saveProgress(); updateUI(); }
+
+    function setMode(mode) {
+        currentMode = mode;
+        document.getElementById('btnModeLetter').classList.toggle('active', mode === 'letter');
+        document.getElementById('btnModeWord').classList.toggle('active', mode === 'word');
+        document.getElementById('buttonGrid').style.display = mode === 'letter' ? 'grid' : 'none';
+        document.getElementById('wordBox').style.display = mode === 'word' ? 'block' : 'none';
+        document.getElementById('feedback').innerText = '';
+        nextItem();
+    }
+
+    function updateUI() {
+        const grid = document.getElementById('buttonGrid'); grid.innerHTML = '';
+        const active = kochOrder.slice(0, unlockedCount);
+        document.getElementById('activeLetters').innerText = active.join(' ');
+        document.getElementById('level').innerText = unlockedCount - 1;
+        active.forEach(c => {
+            const btn = document.createElement('button');
+            btn.className = 'letter-btn'; btn.innerText = c;
+            btn.onclick = () => checkGuess(c);
+            grid.appendChild(btn);
+        });
+    }
+
+    function nextItem() {
+        clearTimeout(revealTimeout); soundTimeouts.forEach(clearTimeout); soundTimeouts = [];
+        document.getElementById('feedback').innerText = '';
+        const active = kochOrder.slice(0, unlockedCount);
+        if (currentMode === 'letter') {
+            currentTarget = active[Math.floor(Math.random() * active.length)];
+        } else {
+            const activeSet = new Set(active);
+            let valid = wordBank.filter(w => [...w].every(c => activeSet.has(c)));
+            if (valid.length < 3) {
+                for (let i = 0; i < 8; i++) valid.push(Array.from({length:3}, () => active[Math.floor(Math.random()*active.length)]).join(''));
+            }
+            currentTarget = valid[Math.floor(Math.random() * valid.length)];
+        }
+        playCurrent();
+    }
+
+    function playCurrent() {
+        if (!currentTarget) return nextItem();
+        clearTimeout(revealTimeout); soundTimeouts.forEach(clearTimeout); soundTimeouts = [];
+        let pattern = [], t = 0;
+        for (let c = 0; c < currentTarget.length; c++) {
+            const code = morseCode[currentTarget[c]];
+            for (let i = 0; i < code.length; i++) {
+                let dur = code[i] === '.' ? DOT : DASH;
+                pattern.push(dur);
+                soundTimeouts.push(setTimeout(() => beep(dur), t));
+                t += dur;
+                if (i < code.length - 1) { pattern.push(GAP); t += GAP; }
+            }
+            if (c < currentTarget.length - 1) { pattern.push(LETTER_GAP); t += LETTER_GAP; }
+        }
+        if ("vibrate" in navigator) navigator.vibrate(pattern);
+        if (currentMode === 'word') {
+            document.getElementById('wordDisplay').innerText = '? '.repeat(currentTarget.length).trim();
+            document.getElementById('wordStatus').innerText = 'Känner du ordet?';
+            revealTimeout = setTimeout(revealWord, t + 2500);
+        }
+    }
+
+    function revealWord() {
+        clearTimeout(revealTimeout);
+        document.getElementById('wordDisplay').innerText = currentTarget;
+        document.getElementById('wordStatus').innerText = 'Facit';
+    }
+
+    function checkGuess(guess) {
+        if (!currentTarget || currentMode !== 'letter') return;
+        const fb = document.getElementById('feedback');
+        if (guess === currentTarget) { fb.style.color = '#03dac6'; fb.innerText = 'Rätt! (' + currentTarget + ')'; history.push(1); }
+        else { fb.style.color = '#cf6679'; fb.innerText = 'Fel! Det var ' + currentTarget; history.push(0); }
+        if (history.length > 20) history.shift();
+        const acc = Math.round((history.reduce((a, b) => a + b, 0) / history.length) * 100);
+        document.getElementById('accuracy').innerText = acc;
+        if (history.length >= 15 && acc >= 90 && unlockedCount < kochOrder.length) {
+            unlockedCount++; history = []; saveProgress();
+        fb.style.color = '#bb86fc'; fb.innerText = 'Nivå upp! Ny: ' + kochOrder[unlockedCount - 1];
+        updateUI();
+        }
+        setTimeout(nextItem, 800);
+        }
+        updateUI();
+
+    </script>
